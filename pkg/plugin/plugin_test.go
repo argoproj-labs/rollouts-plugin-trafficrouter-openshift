@@ -133,6 +133,33 @@ var _ = Describe("Test TrafficRouter plugin for OpenShift route", func() {
 			Expect(route.Spec.AlternateBackends[0].Name).To(Equal(rollout.Spec.Strategy.Canary.CanaryService))
 		})
 
+		It("should update a route in another namespace", func() {
+			const routeNamespace = "routes"
+			otherRoute, err := fakeClient.RouteV1().Routes(mocks.Namespace).Get(ctx, mocks.RouteName, metav1.GetOptions{})
+			Expect(err).ToNot(HaveOccurred())
+			otherRoute = otherRoute.DeepCopy()
+			otherRoute.Namespace = routeNamespace
+			_, err = fakeClient.RouteV1().Routes(routeNamespace).Create(ctx, otherRoute, metav1.CreateOptions{})
+			Expect(err).ToNot(HaveOccurred())
+
+			rollout := newRollout(mocks.StableServiceName, mocks.CanaryServiceName, routeNamespace+"/"+mocks.RouteName)
+			desiredWeight := int32(30)
+
+			rpcErr := routePlugin.SetWeight(rollout, desiredWeight, []v1alpha1.WeightDestination{})
+			Expect(rpcErr.Error()).To(BeEmpty())
+
+			route, err := fakeClient.RouteV1().Routes(routeNamespace).Get(ctx, mocks.RouteName, metav1.GetOptions{})
+			Expect(err).ToNot(HaveOccurred())
+			Expect(*route.Spec.To.Weight).To(Equal(100 - desiredWeight))
+			Expect(route.Spec.AlternateBackends).Should(HaveLen(1))
+			Expect(*route.Spec.AlternateBackends[0].Weight).To(Equal(desiredWeight))
+
+			// the route with the same name in the rollout namespace is left alone
+			route, err = fakeClient.RouteV1().Routes(rollout.Namespace).Get(ctx, mocks.RouteName, metav1.GetOptions{})
+			Expect(err).ToNot(HaveOccurred())
+			Expect(*route.Spec.To.Weight).To(Equal(mocks.RouteDesiredWeight))
+		})
+
 		It("should return an error if the plugin config is not present", func() {
 			rollout := newRollout(mocks.StableServiceName, mocks.CanaryServiceName, mocks.RouteName)
 			desiredWeight := int32(30)

@@ -131,13 +131,13 @@ func (r *RpcPlugin) updateRoute(ctx context.Context, routeName string, rollout *
 		return nil
 	}
 
-	slog.Info("updating default backend weight to " + string(altWeight))
+	slog.Info("updating default backend weight", slog.Any("weight", altWeight))
 	openshiftRoute.Spec.To.Weight = &altWeight
 	if desiredWeight == 0 {
 		slog.Info("deleting alternateBackends")
 		openshiftRoute.Spec.AlternateBackends = nil
 	} else {
-		slog.Info("updating alternate backend weight to " + string(desiredWeight))
+		slog.Info("updating alternate backend weight", slog.Any("weight", desiredWeight))
 		openshiftRoute.Spec.AlternateBackends = []routev1.RouteTargetReference{{
 			Kind:   "Service",
 			Name:   rollout.Spec.Strategy.Canary.CanaryService,
@@ -145,7 +145,7 @@ func (r *RpcPlugin) updateRoute(ctx context.Context, routeName string, rollout *
 		}}
 	}
 
-	_, err = r.routeClient.RouteV1().Routes(rollout.Namespace).Update(ctx, openshiftRoute, metav1.UpdateOptions{})
+	_, err = r.routeClient.RouteV1().Routes(namespace).Update(ctx, openshiftRoute, metav1.UpdateOptions{})
 	if err != nil {
 		return err
 	}
