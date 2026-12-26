@@ -15,7 +15,12 @@ NOTES:
 Steps:
 
 1. Run the `yaml/rbac.yaml` to add the role for operate on the `Openshift Route`.
-2. Build this plugin.
+2. Build this plugin. The controller runs on Linux, so build for the architecture of your nodes. The binary is written to `dist/rollouts-plugin-trafficrouter-openshift`:
+
+```shell
+make build GOOS=linux GOARCH=amd64
+```
+
 3. Put the plugin somewhere & mount on to the `argo-rollouts` container (please refer to the example YAML below to modify the deployment):
 
 ```yaml
@@ -30,20 +35,19 @@ spec:
       ...
       volumes:
         ...
-         - name: openshift-route-plugin
-           hostPath:
-             path: /CHANGE-ME/rollouts-plugin-trafficrouter-openshift
-             type: ''
+        - name: openshift-route-plugin
+          hostPath:
+            path: /CHANGE-ME/rollouts-plugin-trafficrouter-openshift
+            type: ''
       containers:
         - name: argo-rollouts
-        ...
+          ...
           volumeMounts:
-             - name: openshift-route-plugin
-               mountPath: /CHANGE-ME/rollouts-plugin-trafficrouter-openshift
-
+            - name: openshift-route-plugin
+              mountPath: /CHANGE-ME/rollouts-plugin-trafficrouter-openshift
 ```
 
-4. Create a ConfigMap to let `argo-rollouts` know the plugin's location:
+4. Create a ConfigMap to let `argo-rollouts` know the plugin's location. The path after `file://` is the binary inside the `mountPath` from step 3:
 
 ```yaml
 apiVersion: v1
@@ -54,42 +58,89 @@ metadata:
 data:
   trafficRouterPlugins: |-
     - name: "argoproj-labs/openshift"
-      location: "file://CHANGE-ME/rollouts-trafficrouter-openshift/openshift-route-plugin"
+      location: "file:///CHANGE-ME/rollouts-plugin-trafficrouter-openshift/rollouts-plugin-trafficrouter-openshift"
 binaryData: {}
 ```
 
-5. Create the `CR/Rollout` and put it into the operated services` namespace:
+5. Create the Route, the stable and canary Services, and the Rollout in the same namespace. The Route sends traffic to the stable Service; the plugin sets its weight and adds the canary Service as an alternate backend during each `setWeight` step:
 
 ```yaml
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: rollouts-demo
+  namespace: rollouts-demo
+spec:
+  to:
+    kind: Service
+    name: rollouts-demo-stable
+    weight: 100
+  port:
+    targetPort: http
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: rollouts-demo-stable
+  namespace: rollouts-demo
+spec:
+  selector:
+    app: rollouts-demo
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: rollouts-demo-canary
+  namespace: rollouts-demo
+spec:
+  selector:
+    app: rollouts-demo
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
 apiVersion: argoproj.io/v1alpha1
 kind: Rollout
 metadata:
   name: rollouts-demo
   namespace: rollouts-demo
 spec:
-    replicas: 2
-    selector:
-        matchLabels:
-        app.kubernetes.io/instance: rollouts-demo
-    strategy:
-        canary:
-        canaryService: canaryService
-        stableService: stableService
-        steps:
-            - setWeight: 30
-            - pause:
-                duration: 10
-        trafficRouting:
-            plugins:
-            argoproj-labs/openshift:
-                routes:
-                - rollouts-demo
-                namespace: rollouts-demo
-    workloadRef:
-        apiVersion: apps/v1
-        kind: Deployment
-        name: canary
+  replicas: 2
+  selector:
+    matchLabels:
+      app: rollouts-demo
+  template:
+    metadata:
+      labels:
+        app: rollouts-demo
+    spec:
+      containers:
+        - name: rollouts-demo
+          image: quay.io/nginx/nginx-unprivileged
+          ports:
+            - name: http
+              containerPort: 8080
+  strategy:
+    canary:
+      canaryService: rollouts-demo-canary
+      stableService: rollouts-demo-stable
+      steps:
+        - setWeight: 30
+        - pause:
+            duration: 10
+      trafficRouting:
+        plugins:
+          argoproj-labs/openshift:
+            routes:
+              - rollouts-demo
 ```
+
+`routes` lists the names of the Routes to update. They are looked up in the namespace of the Rollout.
 
 6. Enjoy It.
 
